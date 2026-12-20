@@ -1,4 +1,5 @@
-FROM lscr.io/linuxserver/webtop:ubuntu-openbox
+# This Webtop release provides the KasmVNC desktop and PulseAudio socket used by the encoder.
+FROM lscr.io/linuxserver/webtop:ubuntu-openbox-f69fdc11-ls215@sha256:539248133c65e3d2d70dff67c8f9ff297186615487972491451210b1b9ee4d71
 
 # Install dependencies
 RUN apt update && \
@@ -22,15 +23,18 @@ RUN cd /tmp && \
 # Add the user to the plugdev group so they can access the SDR devices
 RUN usermod -aG plugdev abc
 
-# Download and install SDRTrunk
-ARG TARGETPLATFORM
-RUN if [ "$TARGETPLATFORM" = "linux/amd64" ]; then ARCHITECTURE=x86_64; \
-    elif [ "$TARGETPLATFORM" = "linux/arm64" ]; then ARCHITECTURE=aarch64; \
-    else echo "Unsupported platform $TARGETPLATFORM"; exit 1; fi && \
-    curl -L https://github.com/DSheirer/sdrtrunk/releases/download/nightly/sdr-trunk-linux-$ARCHITECTURE-vnightly.zip -o /tmp/sdr-trunk-linux-$ARCHITECTURE-vnightly.zip && \
-    unzip /tmp/sdr-trunk-linux-$ARCHITECTURE-vnightly.zip -d /opt && \
-    rm /tmp/sdr-trunk-linux-$ARCHITECTURE-vnightly.zip && \
-    mv /opt/sdr-trunk-linux-$ARCHITECTURE-vnightly /opt/sdrtrunk
+# Use a native 16:9 desktop and allow deployments to override the geometry.
+RUN sed -i \
+    -e '/-geometry 1024x768/a\    -AcceptSetDesktopSize=0 \\' \
+    -e 's/-geometry 1024x768/-geometry ${VNC_GEOMETRY:-1280x720}/' \
+    /etc/s6-overlay/s6-rc.d/svc-kasmvnc/run
 
-# Copy all custom configration files
+# Install SDRTrunk and build the JMBE voice codec for the target architecture.
+ARG TARGETPLATFORM
+ARG SDRTRUNK_ARCHIVE_SHA256
+RUN --mount=type=bind,source=artifacts,target=/mnt/sdrtrunk-artifacts \
+    --mount=type=bind,source=install_sdrtrunk.sh,target=/tmp/install_sdrtrunk.sh \
+    /bin/bash /tmp/install_sdrtrunk.sh "$TARGETPLATFORM" "${SDRTRUNK_ARCHIVE_SHA256:-}"
+
+# Copy all custom configuration files
 COPY root/ /

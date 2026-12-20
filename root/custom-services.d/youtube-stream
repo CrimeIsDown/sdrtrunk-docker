@@ -1,0 +1,75 @@
+#!/usr/bin/with-contenv bash
+
+set -euo pipefail
+
+STREAM_KEY_FILE="${YOUTUBE_STREAM_KEY_FILE:-/config/secrets/youtube_stream_key}"
+PULSE_SOURCE="${YOUTUBE_PULSE_SOURCE:-auto_null.monitor}"
+VIDEO_SIZE="${YOUTUBE_VIDEO_SIZE:-1280x720}"
+FRAME_RATE="${YOUTUBE_FRAME_RATE:-30}"
+VIDEO_BITRATE="${YOUTUBE_VIDEO_BITRATE:-4500k}"
+AUDIO_BITRATE="${YOUTUBE_AUDIO_BITRATE:-160k}"
+INGEST_URL="${YOUTUBE_INGEST_URL:-rtmps://a.rtmps.youtube.com:443/live2}"
+
+if [[ ! -s "$STREAM_KEY_FILE" ]]; then
+    echo "[youtube-stream] Disabled: add the YouTube stream key to $STREAM_KEY_FILE and restart the container"
+    exec sleep infinity
+fi
+
+stream_key="$(tr -d '\r\n' < "$STREAM_KEY_FILE")"
+if [[ -z "$stream_key" ]]; then
+    echo "[youtube-stream] Disabled: stream-key file is empty"
+    exec sleep infinity
+fi
+
+IFS=x read -r output_width output_height <<< "$VIDEO_SIZE"
+if [[ ! "$output_width" =~ ^[0-9]+$ || ! "$output_height" =~ ^[0-9]+$ ]]; then
+    echo "[youtube-stream] Invalid YOUTUBE_VIDEO_SIZE: $VIDEO_SIZE (expected WIDTHxHEIGHT)" >&2
+    exit 1
+fi
+
+echo "[youtube-stream] Starting ${VIDEO_SIZE}@${FRAME_RATE} with stereo audio from ${PULSE_SOURCE}"
+
+for _attempt in $(seq 1 60); do
+    [[ -S /defaults/native ]] && break
+    sleep 1
+done
+
+if [[ ! -S /defaults/native ]]; then
+    echo "[youtube-stream] PulseAudio socket did not become ready" >&2
+    exit 1
+fi
+
+exec s6-setuidgid abc env -u PULSE_RUNTIME_PATH \
+    HOME=/config \
+    PULSE_SERVER=unix:/defaults/native \
+    ffmpeg \
+    -hide_banner \
+    -loglevel warning \
+    -thread_queue_size 1024 \
+    -f x11grab \
+    -draw_mouse 1 \
+    -framerate "$FRAME_RATE" \
+    -i "${DISPLAY:-:1}" \
+    -thread_queue_size 1024 \
+    -f pulse \
+    -ac 2 \
+    -ar 48000 \
+    -i "$PULSE_SOURCE" \
+    -vf "scale=${output_width}:${output_height}:force_original_aspect_ratio=decrease,pad=${output_width}:${output_height}:(ow-iw)/2:(oh-ih)/2:black,noise=alls=4:allf=t+u,format=yuv420p" \
+    -c:v libx264 \
+    -preset veryfast \
+    -tune zerolatency \
+    -crf 15 \
+    -maxrate "$VIDEO_BITRATE" \
+    -bufsize 9000k \
+    -g "$((FRAME_RATE * 2))" \
+    -keyint_min "$((FRAME_RATE * 2))" \
+    -sc_threshold 0 \
+    -c:a aac \
+    -b:a "$AUDIO_BITRATE" \
+    -ac 2 \
+    -ar 48000 \
+    -af "aresample=async=1000:first_pts=0" \
+    -f flv \
+    "${INGEST_URL}/${stream_key}" \
+    2> >(sed -E 's#(youtube\.com(:[0-9]+)?/live2/)[^ ]+#\1<redacted>#g' >&2)

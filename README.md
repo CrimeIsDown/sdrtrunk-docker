@@ -34,6 +34,59 @@ The Compose configuration persists Webtop's complete `/config` directory in
 outside SDRTrunk's own configuration directory. Set `WEBTOP_CONFIG_DIR` to use
 a different host location.
 
+The image builds JMBE 3.1.0 and passes it to SDRTrunk at desktop startup. For
+an existing Webtop configuration, back up its `.config/openbox/autostart` and
+replace its SDRTrunk launch line with the line from
+[`root/defaults/autostart`](root/defaults/autostart). Webtop copies that default
+only when creating the persisted autostart file.
+
+## Streaming the desktop to YouTube
+
+The image includes an optional supervised FFmpeg service that captures the
+Webtop desktop and its PulseAudio output. It sends 1280x720 H.264 video with
+48 kHz stereo AAC audio to YouTube over RTMPS.
+
+The Webtop desktop defaults to a native 16:9 resolution of 1280x720. Set
+`VNC_GEOMETRY` to override it. Remote desktop resizing is disabled, so resizing
+the browser scales the viewer without changing the captured desktop resolution.
+
+The service stays disabled until a stream key is present. On the Docker host:
+
+```sh
+install -d -m 0700 secrets
+# Save your YouTube stream key in secrets/youtube_stream_key.
+chmod 600 secrets/youtube_stream_key
+docker compose restart sdrtrunk
+```
+
+The default Compose file mounts this directory read-only at `/config/secrets`.
+Never commit the key to this repository.
+
+To confirm that the encoder started without printing the key:
+
+```sh
+docker logs sdrtrunk 2>&1 | grep youtube-stream
+```
+
+The defaults can be overridden with container environment variables:
+`YOUTUBE_VIDEO_SIZE`, `YOUTUBE_FRAME_RATE`, `YOUTUBE_VIDEO_BITRATE`,
+`YOUTUBE_AUDIO_BITRATE`, `YOUTUBE_PULSE_SOURCE`, `YOUTUBE_INGEST_URL`, and
+`YOUTUBE_STREAM_KEY_FILE`.
+
+## Rebuild a specific nightly
+
+Upstream replaces the nightly download as new builds finish. To rebuild an
+archived nightly, put its Linux ZIP in `artifacts/` with its original filename,
+such as `sdr-trunk-linux-x86_64-vnightly.zip` or
+`sdr-trunk-linux-aarch64-vnightly.zip`. Set `SDRTRUNK_ARCHIVE_SHA256` to the
+expected checksum for the archive. The build checks the ZIP before extracting it.
+
+```sh
+docker compose build \
+  --build-arg SDRTRUNK_ARCHIVE_SHA256="${SDRTRUNK_ARCHIVE_SHA256:?set the archive checksum}" \
+  sdrtrunk
+```
+
 ### Raspberry Pi 5
 
 The image supports 64-bit Raspberry Pi OS. Docker Compose v2 passes the target

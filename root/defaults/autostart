@@ -1,1 +1,1 @@
-/opt/sdrtrunk/bin/sdr-trunk
+env -u PULSE_RUNTIME_PATH PULSE_SERVER=unix:/defaults/native /opt/sdrtrunk/bin/sdr-trunk --jmbe=/opt/sdrtrunk/jmbe/jmbe-3.1.0.jar
